@@ -15,6 +15,28 @@ VI-Patch is a set of patches for Grand Theft Auto VI. Use them with [PS Patch Sy
 
 ---
 
+## Leonida compatibility build
+
+This resident variant targets GTA VI PPSA38500 01.002.001. It uses L3 + Triangle for the camera toggle, reloads `vipatch.txt` on each GTA VI launch, and supports `Unlock hidden settings=1` for the game's first-person Camera and Controller settings.
+
+With Leonida, keep VI-Patch's `No clothing=0` because the two mods share a hook. If Leonida is managing post effects, leave the corresponding VI-Patch switches off.
+
+### Unsupported config keys
+
+The compatibility ELF logs these keys as unknown if an existing config contains them. Set them in a standard upstream build if you need the associated VI-Patch features.
+
+- `720p`
+- `Weather fix Classic`
+- `Uncensored`
+- `No Dark Edges`
+- `PS5 preset on PS5 Pro with PSSR`
+- `PS5 preset on PS5 Pro with TAA`
+- `Ultrawide 21:9`
+- `Ultrawide 32:9`
+- `FOV` (the separate third-person adjustment from `fov.txt`)
+
+The camera sliders unlocked by `Unlock hidden settings` include first-person FOV.
+
 ## Patches
 
 - **60 FPS**: removes the 30 fps cap. Needs 120 Hz forced on in PS Patch System settings.
