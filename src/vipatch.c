@@ -1,10 +1,10 @@
 /* VI-Patch Payload -- applies VI-Patch patches to Grand Theft Auto VI (PPSA38500 v01.002.001) without PS Patch System.
  *
- * Patches: 60 FPS, First person (R3 + D-pad Right), No Vignette, No depth of field, Skip intro logos, Weather fix.
+ * Patches: 60 FPS, First person (L3 + Triangle), No Vignette, No depth of field, Skip intro logos, Weather fix.
  *
- * Send it BEFORE starting the game (needed for Skip intro logos). It waits up to 10 minutes for GTA VI, checks the
- * original 01.002.001 bytes of every line, writes each patch only if all its lines match (cave code first, the jump
- * into it last), reads it back and exits. A patch already in place is left alone; anything else is skipped and logged.
+ * Send it BEFORE starting the game (needed for Skip intro logos). It stays resident and reloads vipatch.txt for
+ * each GTA VI process. Patches are applied only to matching 01.002.001 bytes, with cave code written before jumps.
+ * Each write is read back. Incompatible bytes are skipped and logged.
  * Log: /data/vi-patch/payload.log
  *
  * 60 FPS here does not need 120 Hz forced: the game's own frame-rate setters are set to 60 (RVA 0x3f73e51, 0x40d2be1),
@@ -33,7 +33,7 @@
 #include <ps5/klog.h>
 #include "patches.h"
 
-#define VERSION   "1.3"
+#define VERSION   "1.3-resident"
 #define DIR_      "/data/vi-patch"
 #define TITLE     "PPSA38500"
 #define LOCK_PORT 47991
@@ -86,6 +86,10 @@ static pid_t find_gta(void) {
     free(buf);
     return found;
 }
+static int game_is_running(pid_t pid) {
+    return kill(pid, 0) == 0 || errno == EPERM;
+}
+
 static uint64_t eboot_base(pid_t pid) {
     uint32_t h;
     if (kernel_dynlib_handle(pid, "eboot.bin", &h)) return 0;
@@ -141,12 +145,12 @@ static void load_config(int n) {
     if (!f) {
         f = fopen(CFG, "w");
         if (f) {
-            fprintf(f, "# VI-Patch Payload " VERSION ": 1 = on, 0 = off. Edit over FTP, then send the payload again\n"
-                       "# before you start the game.\n"
+            fprintf(f, "# VI-Patch Payload " VERSION ": 1 = on, 0 = off.\n"
+                       "# The resident payload rereads this file on each GTA VI launch.\n"
                        "# 1080p = render at 1080p instead of 1440p (use with 60 FPS for a steadier frame rate).\n"
                        "# 40 FPS needs 120 Hz output (PS Patch System running with 120 Hz forced on); on 60 Hz it gives 20.\n"
                        "# Use 60 FPS OR 40 FPS, not both.\n"
-                       "# First person: R3 + D-pad Right. No clothing: R3 + D-pad Down.\n\n");
+                       "# First person: L3 + Triangle. No clothing: R3 + D-pad Down.\n\n");
             for (int i = 0; i < n; i++) fprintf(f, "%s=%d\n", GROUPS[i].name, GROUPS[i].def);
             fclose(f);
         }
@@ -198,11 +202,12 @@ static int group_state(uint64_t base, const struct pgroup *g) {
     }
     return orig == g->n ? S_ORIG : done == g->n ? S_DONE : S_MIXED;
 }
-static int apply_group(uint64_t base, const struct pgroup *g) {
+static int apply_group(pid_t pid, uint64_t base, const struct pgroup *g) {
     for (int i = 0; i < g->n; i++) {           /* table order: caves first, then the jumps into them */
         static uint8_t nw[2048], chk[2048];
         const struct pline *l = &g->l[i];
         hexb(l->new_, nw, sizeof nw);
+        if (!game_is_running(pid)) return -1;
         if (phys_rw(base + l->rva, nw, l->n, 1) || phys_rw(base + l->rva, chk, l->n, 0) || memcmp(chk, nw, l->n)) {
             lg("  %s: write at rva %x FAILED", g->name, l->rva);
             return -1;
@@ -211,39 +216,22 @@ static int apply_group(uint64_t base, const struct pgroup *g) {
     return 0;
 }
 
-int main(void) {
-    struct sockaddr_in sa; int lock = socket(AF_INET, SOCK_DGRAM, 0);
-    memset(&sa, 0, sizeof sa); sa.sin_family = AF_INET; sa.sin_port = htons(LOCK_PORT);
-    sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    if (lock < 0 || bind(lock, (struct sockaddr *)&sa, sizeof sa)) { notify("already running (waiting for GTA VI). It reads vipatch.txt again when the game starts"); return 1; }
-    syscall(SYS_thr_set_name, -1, "vi-patch.elf");
-    mkdir(DIR_, 0777);
-    g_log = fopen(DIR_ "/payload.log", "w");
-    lg("VI-Patch Payload v%s fw %08x", VERSION, kernel_get_fw_version());
-
-    int ng = sizeof GROUPS / sizeof GROUPS[0];
-    load_config(ng);
-    for (int i = 0; i < ng; i++) lg("%s=%d", GROUPS[i].name, g_on[i]);
-
-    pid_t pid = find_gta();
-    int running_at_start = pid > 0;
-    if (pid < 0) notify("ready. Start GTA VI now");
-    for (int i = 0; i < 30000 && pid < 0; i++) { pid = find_gta(); if (pid < 0) usleep(20000); }   /* 10 min */
-    if (pid < 0) { notify("GTA VI was not started in 10 minutes"); return 2; }
-    if (!running_at_start) {                 /* the game just started: read vipatch.txt again (edited while we waited) */
-        load_config(ng);
-        for (int i = 0; i < ng; i++) lg("now %s=%d", GROUPS[i].name, g_on[i]);
-    }
+static void patch_game(pid_t pid, int n) {
     uint64_t base = 0;
-    for (int i = 0; i < 4000 && !(base = eboot_base(pid)); i++) usleep(5000);
-    for (int i = 0; i < 1000 && !(g_cr3 = proc_cr3(pid)); i++) usleep(10000);
+    for (int i = 0; i < 4000 && game_is_running(pid) && !(base = eboot_base(pid)); i++)
+        usleep(5000);
+    g_cr3 = 0;
+    for (int i = 0; base && i < 1000 && game_is_running(pid) && !(g_cr3 = proc_cr3(pid)); i++)
+        usleep(10000);
+    if (!game_is_running(pid)) return;
     lg("GTA pid %d base 0x%llx cr3 %llx", pid, (unsigned long long)base, (unsigned long long)g_cr3);
-    if (!base || !g_cr3) { notify("could not reach the game"); return 3; }
+    if (!base || !g_cr3) { notify("could not reach the game"); return; }
 
-    int n = sizeof GROUPS / sizeof GROUPS[0], ok = 0, already = 0, skipped = 0;
+    int ok = 0, already = 0, skipped = 0;
     int st[32];
     /* wait until the code is loaded: every group either original or already patched (max 60 s) */
     for (int t = 0; t < 3000; t++) {
+        if (!game_is_running(pid)) return;
         int ready = 1;
         for (int i = 0; i < n; i++) { if (!g_on[i]) continue; st[i] = group_state(base, &GROUPS[i]); if (st[i] == S_FAIL || st[i] == S_MIXED) ready = 0; }
         if (ready) break;
@@ -252,12 +240,14 @@ int main(void) {
     for (int i = 0; i < n; i++) {
         const struct pgroup *g = &GROUPS[i];
         if (!g_on[i]) continue;
+        if (!game_is_running(pid)) return;
         if (st[i] == S_ORIG) st[i] = group_state(base, g);   /* re-check: an earlier patch may share these bytes */
         if (st[i] == S_DONE) { lg("%s: already in place", g->name); already++; continue; }
         if (st[i] != S_ORIG) { lg("%s: SKIPPED (bytes are not 01.002.001 originals, state %d)", g->name, st[i]); skipped++; continue; }
-        if (apply_group(base, g)) { skipped++; continue; }
+        if (apply_group(pid, base, g)) { skipped++; continue; }
         lg("%s: applied", g->name); ok++;
         if (!strcmp(g->name, "60 FPS") || !strcmp(g->name, "40 FPS")) {   /* game already running: refresh the frame time it computed at 30 */
+            if (!game_is_running(pid)) return;
             uint32_t us = 1000000 / (g->name[0] == '4' ? 40 : FPS);
             phys_rw(base + 0xe3be220, &us, 4, 1);
             if (g->name[0] == '4') { uint8_t lock = 3; phys_rw(base + 0xe7bbb08, &lock, 1, 1); }   /* 3 vblanks at 120 Hz = 40 */
@@ -266,5 +256,41 @@ int main(void) {
     if (skipped) notify("%d patches applied, %d skipped (see /data/vi-patch/payload.log)", ok + already, skipped);
     else notify("%d patches applied", ok + already);
     lg("done: %d applied, %d already, %d skipped", ok, already, skipped);
-    return 0;
+}
+
+int main(void) {
+    struct sockaddr_in address = {
+        .sin_family = AF_INET,
+        .sin_port = htons(LOCK_PORT),
+        .sin_addr.s_addr = htonl(INADDR_LOOPBACK),
+    };
+    int lock = socket(AF_INET, SOCK_DGRAM, 0);
+    if (lock < 0 || bind(lock, (struct sockaddr *)&address, sizeof address)) {
+        notify("already running");
+        return 1;
+    }
+
+    syscall(SYS_thr_set_name, -1, "vi-patch.elf");
+    mkdir(DIR_, 0777);
+    g_log = fopen(DIR_ "/payload.log", "w");
+    lg("VI-Patch Payload v%s fw %08x", VERSION, kernel_get_fw_version());
+
+    const int groups = sizeof GROUPS / sizeof GROUPS[0];
+    if (access(CFG, F_OK) != 0) load_config(groups);
+    notify("ready. Watching every GTA VI launch.");
+    for (;;) {
+        pid_t pid = find_gta();
+        if (pid < 0) {
+            usleep(20000);
+            continue;
+        }
+
+        load_config(groups);
+        for (int i = 0; i < groups; i++) lg("%s=%d", GROUPS[i].name, g_on[i]);
+        patch_game(pid, groups);
+        g_cr3 = g_dmap = 0;
+
+        while (game_is_running(pid)) usleep(100000);
+        lg("GTA pid %d exited. Waiting for the next launch.", pid);
+    }
 }

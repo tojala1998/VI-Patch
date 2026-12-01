@@ -29,7 +29,7 @@ VI-Patch is a set of patches for Grand Theft Auto VI. Use them with [PS Patch Sy
 
 - **Close game fix**: fixes the hang and the `CE-108255-1` error when you close the game. Made by [Eizovoid](https://github.com/Eizovoid/gta-vi-ps5-patches).
 
-- **First person**: press **R3** + **D-pad Right** to switch between first and third person.
+- **First person**: press **L3** + **Triangle** to switch between first and third person.
 
 - **Skip intro logos**: the Rockstar logo movie is skipped, so the game goes straight to loading.
 
@@ -61,10 +61,10 @@ You need a PS5 with **[PS Patch System](https://github.com/illusionyy/ps-patch-s
 2. Start the game.
 3. 60 FPS and Weather fix on by default.
 
-The payload closes when it's done. Send it again every time you start the game.
+The payload stays running and reapplies the enabled patches each time GTA VI starts. Add the ELF to Payload Manager's startup list to arm it after a console boot.
 
 > [!TIP]
-> **Choose your patches** in `/data/vi-patch/vipatch.txt` (made on the first run). Set a patch to `1` for on or `0` for off, then send the payload again before you start the game.
+> **Choose your patches** in `/data/vi-patch/vipatch.txt` (made on the first run). Set a patch to `1` for on or `0` for off, then start a new GTA VI session to apply the changes.
 >
 > ```ini
 > 60 FPS=1
