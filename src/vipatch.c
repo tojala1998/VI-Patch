@@ -233,7 +233,12 @@ static void patch_game(pid_t pid, int n) {
     for (int t = 0; t < 3000; t++) {
         if (!game_is_running(pid)) return;
         int ready = 1;
-        for (int i = 0; i < n; i++) { if (!g_on[i]) continue; st[i] = group_state(base, &GROUPS[i]); if (st[i] == S_FAIL || st[i] == S_MIXED) ready = 0; }
+        for (int i = 0; i < n; i++) {
+            const struct pgroup *g = &GROUPS[i];
+            if (!g_on[i] || (g->l == g_names && base != 0x400000)) continue;
+            st[i] = group_state(base, g);
+            if (st[i] == S_FAIL || st[i] == S_MIXED) ready = 0;
+        }
         if (ready) break;
         usleep(20000);
     }
@@ -241,6 +246,11 @@ static void patch_game(pid_t pid, int n) {
         const struct pgroup *g = &GROUPS[i];
         if (!g_on[i]) continue;
         if (!game_is_running(pid)) return;
+        if (g->l == g_names && base != 0x400000) {
+            lg("%s: SKIPPED (eboot base is not 0x400000)", g->name);
+            skipped++;
+            continue;
+        }
         if (st[i] == S_ORIG) st[i] = group_state(base, g);   /* re-check: an earlier patch may share these bytes */
         if (st[i] == S_DONE) { lg("%s: already in place", g->name); already++; continue; }
         if (st[i] != S_ORIG) { lg("%s: SKIPPED (bytes are not 01.002.001 originals, state %d)", g->name, st[i]); skipped++; continue; }

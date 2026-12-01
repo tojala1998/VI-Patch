@@ -37,6 +37,8 @@ VI-Patch is a set of patches for Grand Theft Auto VI. Use them with [PS Patch Sy
 
 - **No clothing**: hold **D-pad Down** and press **R3** to take the clothes off. Do it again to put them back on. Works on Jason and Lucia.
 
+- **Unlock hidden settings** (payload only): restores the first-person Camera and Controller settings from the original payload.
+
 - **No Vignette**: no dark corners when you drive fast or aim.
 
 - **No depth of field**: turns off the depth of field effect.
@@ -70,6 +72,7 @@ The payload stays running and reapplies the enabled patches each time GTA VI sta
 > 60 FPS=1
 > 1080p=0
 > First person=0
+> Unlock hidden settings=1
 > No Vignette=0
 > No depth of field=0
 > No lens flare=0
